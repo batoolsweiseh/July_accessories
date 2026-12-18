@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
+import { shouldBypassNextImageOptimizer } from "@/lib/imageUrl";
 
 interface ImageLightboxProps {
   isOpen: boolean;
@@ -73,7 +74,7 @@ export default function ImageLightbox({
             fill
             sizes="(max-width: 768px) 100vw, 600px"
             className="object-contain select-none"
-            unoptimized={src.startsWith("http")}
+            unoptimized={shouldBypassNextImageOptimizer(src)}
             priority
           />
         </div>

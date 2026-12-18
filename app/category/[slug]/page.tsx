@@ -6,8 +6,7 @@ import Footer from "@/components/Footer";
 import CategoryClient from "./CategoryClient";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 0;
+export const revalidate = 120; // كاش لمدة دقيقتين مع إعادة التحديث الفوري عند أي تعديل من لوحة التحكم
 
 /* ─── بيانات الفئات الاحتياطية ─────────────────────────────────────── */
 type CategoryInfo = {

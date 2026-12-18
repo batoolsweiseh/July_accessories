@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useCart } from "@/lib/useCart";
 import ImageLightbox from "@/components/ImageLightbox";
 import { ProductPiece } from "@/lib/productVariants";
+import { shouldBypassNextImageOptimizer } from "@/lib/imageUrl";
 
 type Product = {
   id: number | string;
@@ -114,6 +115,7 @@ export default function ProductDetailClient({ product }: { product: Product }) {
                     fill
                     className="object-cover transition-transform duration-500 group-hover:scale-105"
                     sizes="(max-width: 640px) 100vw, 448px"
+                    unoptimized={shouldBypassNextImageOptimizer(product.image)}
                     priority
                   />
                   {/* zoom icon overlay */}
@@ -233,6 +235,8 @@ export default function ProductDetailClient({ product }: { product: Product }) {
                       <img
                         src={product.image || "/product-placeholder.png"}
                         alt="ذهبي"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                         onError={(e) => {
                           (e.target as HTMLImageElement).src = "/product-placeholder.png";
@@ -265,6 +269,8 @@ export default function ProductDetailClient({ product }: { product: Product }) {
                       <img
                         src={product.image || "/product-placeholder.png"}
                         alt="فضي"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                         onError={(e) => {
                           (e.target as HTMLImageElement).src = "/product-placeholder.png";

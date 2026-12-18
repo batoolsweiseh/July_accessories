@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import ImageLightbox from "@/components/ImageLightbox";
 import ProductQuickViewModal from "@/components/ProductQuickViewModal";
+import LazyImage from "@/components/LazyImage";
 import { ProductPiece } from "@/lib/productVariants";
 
 type Product = {
@@ -226,12 +226,11 @@ export default function CategoryClient({
               >
                 <div className="relative h-[72%] w-full overflow-hidden rounded-2xl bg-gray-100">
                   {subImg ? (
-                    <Image
+                    <LazyImage
                       src={subImg}
                       alt={sub}
-                      fill
-                      className="object-cover"
-                      unoptimized={subImg.startsWith("http")}
+                      className="w-full h-full object-cover"
+                      rootMargin="100px 120px"
                     />
                   ) : (
                     <div className="w-full h-full bg-gray-100" />
@@ -299,15 +298,14 @@ export default function CategoryClient({
                   )}
                 </div>
 
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <LazyImage
                   src={product.image || "/product-placeholder.png"}
                   alt={product.name}
                   className={`w-full h-full object-cover transition-transform duration-500 ${
                     product.inStock === false ? "opacity-60 grayscale-[30%]" : "group-hover:scale-105"
                   }`}
-                  loading="lazy"
-                  onError={(e) => { (e.target as HTMLImageElement).src = "/product-placeholder.png"; }}
+                  placeholderClassName="bg-[#FCE8EF] animate-pulse"
+                  rootMargin="140px 0px"
                 />
 
                 {/* مؤشر التكبير عند التحويم */}

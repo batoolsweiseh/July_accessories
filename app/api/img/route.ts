@@ -2,47 +2,76 @@ import { NextResponse } from "next/server";
 
 /**
  * /api/img?url=<encoded_url>
- * Image proxy: يجلب الصورة من المشروع القديم أو يرجع placeholder عند 402/فشل
- * يحفظ الصور في cache لتقليل الطلبات
+ * Edge CDN cached image proxy:
+ * - Restricts hosts to Supabase Storage & Unsplash to prevent open-proxy abuse
+ * - Caches valid images at Vercel Edge CDN for 30 days so repeat traffic hits Vercel (0 Supabase Egress)
  */
 export const runtime = "edge";
 
 const PLACEHOLDER_REDIRECT = "/product-placeholder.png";
+const ALLOWED_HOST_SUFFIXES = [".supabase.co", "images.unsplash.com"];
+
+function isAllowedImageHost(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_HOST_SUFFIXES.some((suffix) =>
+      suffix.startsWith(".") ? host.endsWith(suffix) : host === suffix
+    );
+  } catch {
+    return false;
+  }
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get("url");
 
-  if (!imageUrl) {
-    return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url));
+  if (!imageUrl || !isAllowedImageHost(imageUrl)) {
+    return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url), {
+      headers: { "Cache-Control": "public, max-age=300, s-maxage=300" },
+    });
   }
 
-  // نجلب الصورة ونخزنها مؤقتاً في Vercel Edge Cache لحماية Supabase من استهلاك الـ Egress
   try {
     const res = await fetch(imageUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-      },
-      // cache الصور في Vercel CDN لتقليل الضغط على سوبابيس
-      next: { revalidate: 86400 },
+      headers: { "User-Agent": "Mozilla/5.0" },
     });
 
-    if (!res.ok || res.status === 402 || res.status === 403) {
-      return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url));
+    if (!res.ok || res.status === 402 || res.status === 403 || res.status === 404) {
+      return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url), {
+        headers: { "Cache-Control": "public, max-age=300, s-maxage=300" },
+      });
     }
 
-    const contentType = res.headers.get("content-type") || "image/jpeg";
+    const contentType = res.headers.get("content-type") || "image/webp";
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url), {
+        headers: { "Cache-Control": "public, max-age=300, s-maxage=300" },
+      });
+    }
+
     const buffer = await res.arrayBuffer();
+    if (buffer.byteLength === 0 || buffer.byteLength > 8 * 1024 * 1024) {
+      return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url), {
+        headers: { "Cache-Control": "public, max-age=300, s-maxage=300" },
+      });
+    }
 
     return new NextResponse(buffer, {
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        "Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=2592000",
+        "CDN-Cache-Control": "public, max-age=2592000, stale-while-revalidate=2592000",
+        "Vercel-CDN-Cache-Control": "public, max-age=2592000, stale-while-revalidate=2592000",
         "X-Proxied": "1",
       },
     });
   } catch {
-    return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url));
+    return NextResponse.redirect(new URL(PLACEHOLDER_REDIRECT, request.url), {
+      headers: { "Cache-Control": "public, max-age=60, s-maxage=60" },
+    });
   }
 }

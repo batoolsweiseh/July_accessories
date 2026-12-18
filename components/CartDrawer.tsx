@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useCart, CartItem } from "@/lib/useCart";
 import { createCustomerOrder } from "@/app/admin/actions";
-import { getProxiedImageUrl } from "@/lib/imageUrl";
+import { getProxiedImageUrl, shouldBypassNextImageOptimizer } from "@/lib/imageUrl";
 
 /* ─── بيانات المناطق وسعر التوصيل ─── */
 const REGIONS = {
@@ -593,7 +593,7 @@ function CartItemRow({
             fill
             sizes="80px"
             className="object-cover"
-            unoptimized={imgSrc.startsWith("http")}
+            unoptimized={shouldBypassNextImageOptimizer(imgSrc)}
             onError={() => setImgSrc("/product-placeholder.png")}
           />
         </div>

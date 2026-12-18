@@ -6,7 +6,8 @@ import Link from "next/link";
 import Logo from "./Logo";
 import { CartIcon } from "./CartDrawer";
 import { useRouter } from "next/navigation";
-import { getProxiedImageUrl } from "@/lib/imageUrl";
+import { getProxiedImageUrl, shouldBypassNextImageOptimizer } from "@/lib/imageUrl";
+import { fetchSubcategoriesSettingsCached } from "@/lib/subcategoriesSettingsClient";
 
 /* ─── بيانات الميجا منيو ─────────────────────────────────── */
 type NavCategory = {
@@ -97,8 +98,7 @@ export default function Header() {
   const [hiddenCategories, setHiddenCategories] = useState<string[]>([]);
 
   useEffect(() => {
-    fetch("/api/subcategories-settings")
-      .then((res) => res.json())
+    fetchSubcategoriesSettingsCached()
       .then((data) => {
         if (data && data.visible_subcategories_by_category) {
           setVisibleByCat(data.visible_subcategories_by_category);
@@ -668,7 +668,15 @@ export default function Header() {
                     <div key={product.id} className="flex gap-4 rounded-2xl border border-steel/15 bg-paper-2 p-3">
                       <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-steel/10 bg-paper">
                         {product.image ? (
-                          <Image src={product.image} alt={product.name} fill sizes="96px" className="object-cover" />
+                          <Image
+                            src={product.image}
+                            alt={product.name}
+                            fill
+                            sizes="96px"
+                            className="object-cover"
+                            loading="lazy"
+                            unoptimized={shouldBypassNextImageOptimizer(product.image)}
+                          />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center text-charcoal">
                             <i className="fa-solid fa-gem" aria-hidden="true" />

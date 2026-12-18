@@ -4,11 +4,18 @@ import { revalidatePath } from "next/cache";
 
 export const dynamic = "force-dynamic";
 
+const cacheHeaders = {
+  "Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600",
+};
 const noStoreHeaders = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
 };
 
-export async function GET() {
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const bypassCache = searchParams.has("t");
+  const baseHeaders = bypassCache ? noStoreHeaders : cacheHeaders;
+
   try {
     const { data, error } = await supabaseAdmin
       .from("categories")
@@ -21,9 +28,10 @@ export async function GET() {
     }
 
     const segments = JSON.parse(data.title_ar);
+    const list = Array.isArray(segments) ? segments : [];
     return NextResponse.json(
-      { segments: Array.isArray(segments) ? segments : [] },
-      { headers: noStoreHeaders }
+      { segments: list },
+      { headers: list.length > 0 ? baseHeaders : noStoreHeaders }
     );
   } catch {
     return NextResponse.json({ segments: [] }, { headers: noStoreHeaders });

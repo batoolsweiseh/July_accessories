@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { useCart } from "@/lib/useCart";
 import ImageLightbox from "@/components/ImageLightbox";
 import ProductQuickViewModal from "@/components/ProductQuickViewModal";
+import LazyImage from "@/components/LazyImage";
 import { parseProductPieces, ProductPiece } from "@/lib/productVariants";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
 
@@ -44,7 +44,7 @@ function saveFavorites(ids: (string | number)[]) {
 /* ── بطاقة منتج مفردة ── */
 function ProductCard({ product }: { product: Product }) {
   const [isFav, setIsFav] = useState(false);
-  const [imgSrc, setImgSrc] = useState(product.image || "/product-placeholder.png");
+  const imgSrc = product.image || "/product-placeholder.png";
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [quickViewOpen, setQuickViewOpen] = useState(false);
 
@@ -84,14 +84,11 @@ function ProductCard({ product }: { product: Product }) {
           className="relative aspect-square overflow-hidden bg-gray-50 cursor-zoom-in group/img"
           title="اضغط لتكبير الصورة"
         >
-          <Image
+          <LazyImage
             src={imgSrc}
             alt={product.name}
-            fill
-            sizes="(max-width:640px) 96px, (max-width:768px) 112px, 128px"
-            className="object-cover transition-transform duration-500 group-hover:scale-105"
-            onError={() => setImgSrc("/product-placeholder.png")}
-            unoptimized={imgSrc.startsWith("http")}
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            rootMargin="120px 180px"
           />
 
           {/* مؤشر التكبير عند التحويم */}
@@ -253,10 +250,12 @@ function SectionSlider({
   titleAr: string;
   products: Product[];
 }) {
+  const sliderRootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const firstSetRef = useRef<HTMLDivElement>(null);
   const animRef = useRef<number | null>(null);
   const pausedRef = useRef(false);
+  const inViewRef = useRef(false);
   const offsetRef = useRef(0);
   const setWidthRef = useRef(0);
   const resumeTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -289,12 +288,26 @@ function SectionSlider({
     };
     window.addEventListener("resize", handleResize);
 
+    // تجميد حركة السلايدر عندما يكون خارج الشاشة لتوفير البطارية ومنع تحميل الصور غير المرئية في الخلفية
+    let visibilityObserver: IntersectionObserver | null = null;
+    if (sliderRootRef.current && typeof IntersectionObserver !== "undefined") {
+      visibilityObserver = new IntersectionObserver(
+        (entries) => {
+          inViewRef.current = entries.some((entry) => entry.isIntersecting);
+        },
+        { rootMargin: "100px 0px", threshold: 0.01 }
+      );
+      visibilityObserver.observe(sliderRootRef.current);
+    } else {
+      inViewRef.current = true;
+    }
+
     const step = () => {
       if (setWidthRef.current <= 0) {
         measureSetWidth();
       }
 
-      if (!pausedRef.current && trackRef.current && setWidthRef.current > 0) {
+      if (inViewRef.current && !pausedRef.current && trackRef.current && setWidthRef.current > 0) {
         /* الحركة باتجاه اليمين: زيادة الـ offset */
         offsetRef.current += SPEED;
 
@@ -313,6 +326,7 @@ function SectionSlider({
     return () => {
       if (animRef.current) cancelAnimationFrame(animRef.current);
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      visibilityObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
     };
   }, [products.length]);
@@ -400,7 +414,7 @@ function SectionSlider({
   };
 
   return (
-    <div dir="rtl">
+    <div ref={sliderRootRef} dir="rtl">
       {/* عنوان القسم */}
       <div className="mb-3 px-4 sm:px-12">
         <p className="font-mono text-[9px] tracking-widest text-black/40 uppercase mb-0.5">
@@ -468,6 +482,8 @@ function SectionSlider({
 
 /* ── المكوّن الرئيسي ── */
 export default function ProductSlider() {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
   const [accessories, setAccessories] = useState<Product[]>([]);
   const [bags, setBags] = useState<Product[]>([]);
   const [sets, setSets] = useState<Product[]>([]);
@@ -475,13 +491,34 @@ export default function ProductSlider() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // 1. قراءة الكاش المحلي فوراً لتظهر المنتجات بلحظة واحدة بدون انتظار الشبكة
-    // نتحقق من الإصدار لمسح الكاش القديم (من المشروع القديم)
-    const CACHE_VERSION = "v2-newproject";
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setShouldLoad(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "350px 0px", threshold: 0.01 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!shouldLoad) return;
+
+    // 1. قراءة الكاش المحلي عند الاقتراب من القسم لتفادي طلب الشبكة المتكرر
+    const CACHE_VERSION = "v3-lazy-webp";
+    const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+    let hasFreshCache = false;
     try {
       const cacheVersion = window.localStorage.getItem("july-slider-cache-version");
       if (cacheVersion !== CACHE_VERSION) {
-        // مسح الكاش القديم من المشروع السابق
         window.localStorage.removeItem("july-slider-cache");
         window.localStorage.setItem("july-slider-cache-version", CACHE_VERSION);
       } else {
@@ -492,6 +529,9 @@ export default function ProductSlider() {
           if (Array.isArray(parsed.bags) && parsed.bags.length > 0) setBags(parsed.bags);
           if (Array.isArray(parsed.sets) && parsed.sets.length > 0) setSets(parsed.sets);
           if (Array.isArray(parsed.watches) && parsed.watches.length > 0) setWatches(parsed.watches);
+          if (parsed.ts && Date.now() - Number(parsed.ts) < CACHE_TTL_MS) {
+            hasFreshCache = true;
+          }
           setLoading(false);
         }
       }
@@ -499,10 +539,12 @@ export default function ProductSlider() {
       /* ignore */
     }
 
-    // 2. جلب المنتجات دفعة واحدة بطلب واحد موحد (Batch) بدلاً من 4 طلبات منفصلة
+    if (hasFreshCache) return;
+
+    // 2. جلب المنتجات المميزة فقط بطلب واحد موحد ومضغوط
     async function load() {
       try {
-        const res = await fetch("/api/products?categories=accessories,bags,sets,watches");
+        const res = await fetch("/api/products?categories=accessories,bags,sets,watches&featuredOnly=true");
         if (!res.ok) throw new Error("Failed to fetch products");
         const json = await res.json();
         
@@ -540,11 +582,12 @@ export default function ProductSlider() {
         if (setsData.length > 0) setSets(setsData);
         if (watchesData.length > 0) setWatches(watchesData);
 
-        // حفظ في الكاش المحلي للمرات القادمة
+        // حفظ في الكاش المحلي مع الطابع الزمني لتخفيف استهلاك السيرفر
         try {
           window.localStorage.setItem(
             "july-slider-cache",
             JSON.stringify({
+              ts: Date.now(),
               accessories: accData,
               bags: bagsData,
               sets: setsData,
@@ -562,10 +605,10 @@ export default function ProductSlider() {
       }
     }
     load();
-  }, []);
+  }, [shouldLoad]);
 
   return (
-    <section id="product-sliders" className="bg-white py-10 sm:py-14">
+    <section ref={sectionRef} id="product-sliders" className="bg-white py-10 sm:py-14">
       <div className="mx-auto max-w-7xl px-5 sm:px-8 pb-8 text-center" dir="rtl">
         <p className="font-mono text-[10px] tracking-[0.24em] uppercase text-black/40 mb-2">
           LATEST PRODUCTS

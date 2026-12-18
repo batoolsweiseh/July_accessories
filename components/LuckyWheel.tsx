@@ -20,7 +20,17 @@ function spinWheel(prizesList: Segment[]) {
 const STORAGE_KEY = "july-wheel-segments";
 const COOLDOWN_KEY = "july-wheel-last-spin";
 const PRIZE_KEY = "july-wheel-last-prize";
-const COOLDOWN_TIME = 48 * 60 * 60 * 1000; // 48 hours
+const COOLDOWN_TIME = 7 * 24 * 60 * 60 * 1000; // أسبوع كامل (7 أيام)
+
+function formatRemainingTime(ms: number): string {
+  if (ms <= 0) return "";
+  const totalHours = Math.ceil(ms / (60 * 60 * 1000));
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0 && hours > 0) return `${days} يوم و ${hours} ساعة`;
+  if (days > 0) return `${days} ${days === 1 ? "يوم" : days === 2 ? "يومان" : "أيام"}`;
+  return `${totalHours} ${totalHours === 1 ? "ساعة" : "ساعات"}`;
+}
 
 function loadSegments(): Segment[] {
   try {
@@ -132,31 +142,16 @@ export default function LuckyWheel() {
   const [mounted, setMounted] = useState(false);
   const [lastSpinTime, setLastSpinTime] = useState<number | null>(null);
   const [lastPrize, setLastPrize] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  const sectionRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
 
-  /* تحميل القطاعات من السيرفر/localStorage وحالة الكول داون */
+  /* تهيئة حالة الكول داون والكاش المحلي */
   useEffect(() => {
     setMounted(true);
     setSegments(loadSegments());
-
-    const loadFromServer = () => {
-      fetch("/api/wheel-segments?t=" + Date.now(), { cache: "no-store" })
-        .then((res) => res.json())
-        .then((data) => {
-          if (Array.isArray(data.segments)) {
-            setSegments(data.segments);
-            try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(data.segments));
-            } catch {}
-          }
-        })
-        .catch((err) => console.error("Error loading wheel segments from server:", err));
-    };
-
-    loadFromServer();
-    window.addEventListener("july-wheel-updated", loadFromServer);
 
     const lastSpin = localStorage.getItem(COOLDOWN_KEY);
     const savedPrize = localStorage.getItem(PRIZE_KEY);
@@ -177,17 +172,61 @@ export default function LuckyWheel() {
         }
       }
     }
-    return () => {
-      window.removeEventListener("july-wheel-updated", loadFromServer);
-    };
   }, []);
+
+  /* جلب قطاعات الدولاب من السيرفر فقط عند اقتراب الزائر من قسم الدولاب */
+  useEffect(() => {
+    if (!mounted) return;
+
+    const loadFromServer = (forceFresh = false) => {
+      const url = forceFresh ? `/api/wheel-segments?t=${Date.now()}` : "/api/wheel-segments";
+      fetch(url, forceFresh ? { cache: "no-store" } : undefined)
+        .then((res) => res.json())
+        .then((data) => {
+          if (Array.isArray(data.segments)) {
+            setSegments(data.segments);
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(data.segments));
+            } catch {}
+          }
+        })
+        .catch((err) => console.error("Error loading wheel segments from server:", err));
+    };
+
+    const handleWheelUpdated = () => loadFromServer(true);
+    window.addEventListener("july-wheel-updated", handleWheelUpdated);
+
+    const el = sectionRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      loadFromServer(false);
+    } else {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            loadFromServer(false);
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: "350px 0px", threshold: 0.01 }
+      );
+      observer.observe(el);
+    }
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("july-wheel-updated", handleWheelUpdated);
+    };
+  }, [mounted]);
 
   /* فحص دوري لانتهاء الكول داون */
   useEffect(() => {
     if (lastSpinTime === null) return;
 
     const checkCooldown = () => {
-      const elapsed = Date.now() - lastSpinTime;
+      const current = Date.now();
+      setNowMs(current);
+      const elapsed = current - lastSpinTime;
       const remaining = COOLDOWN_TIME - elapsed;
 
       if (remaining <= 0) {
@@ -203,11 +242,12 @@ export default function LuckyWheel() {
     };
 
     checkCooldown();
-    const interval = setInterval(checkCooldown, 30000);
+    const interval = setInterval(checkCooldown, 60000);
     return () => clearInterval(interval);
   }, [lastSpinTime]);
 
-  const isCooldownActive = lastSpinTime !== null && (Date.now() - lastSpinTime < COOLDOWN_TIME);
+  const remainingMs = lastSpinTime !== null ? Math.max(0, COOLDOWN_TIME - (nowMs - lastSpinTime)) : 0;
+  const isCooldownActive = lastSpinTime !== null && remainingMs > 0;
 
   /* إعادة رسم عند تغيير القطاعات */
   useEffect(() => {
@@ -223,9 +263,10 @@ export default function LuckyWheel() {
   const spin = () => {
     if (spinning || segments.length < 2 || isCooldownActive) return;
 
-    // تسجيل وقت الدوران الحالي لمنع الدوران مجدداً قبل 48 ساعة
+    // تسجيل وقت الدوران الحالي لمنع الدوران مجدداً قبل أسبوع (7 أيام)
     const now = Date.now();
     localStorage.setItem(COOLDOWN_KEY, now.toString());
+    setNowMs(now);
     setLastSpinTime(now);
 
     setSpinning(true);
@@ -292,6 +333,7 @@ export default function LuckyWheel() {
 
   return (
     <section
+      ref={sectionRef}
       id="lucky-wheel"
       dir="rtl"
       className="relative overflow-hidden bg-gradient-to-b from-white via-[#fff8f0] to-white py-14 sm:py-20"
@@ -377,6 +419,12 @@ export default function LuckyWheel() {
                 "🎲 دوّر!"
               )}
             </button>
+
+            {isCooldownActive && remainingMs > 0 && (
+              <p className="text-xs sm:text-sm text-black/55 font-medium text-center">
+                يمكنكِ تدوير الدولاب مرة واحدة كل أسبوع • متاح مجدداً بعد {formatRemainingTime(remainingMs)}
+              </p>
+            )}
           </div>
         </div>
       </div>

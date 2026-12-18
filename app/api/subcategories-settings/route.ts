@@ -2,10 +2,10 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 
-export const revalidate = 120; // كاش لمدة دقيقتين لتخفيف الحمل عن قاعدة البيانات
+export const revalidate = 300; // كاش لمدة 5 دقائق لتخفيف الحمل عن قاعدة البيانات
 
 const cacheHeaders = {
-  "Cache-Control": "public, s-maxage=120, stale-while-revalidate=600",
+  "Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600",
 };
 const noStoreHeaders = {
   "Cache-Control": "no-store, no-cache, must-revalidate",
@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS: SubcategoriesSettings = {
 
 export async function GET() {
   try {
-    const [settingsRes, subcategoriesRes, productsRes] = await Promise.all([
+    const [settingsRes, subcategoriesRes] = await Promise.all([
       supabaseAdmin
         .from("categories")
         .select("title_ar")
@@ -35,9 +35,6 @@ export async function GET() {
         .from("subcategories")
         .select("id, category_slug, title_ar")
         .order("title_ar"),
-      supabaseAdmin
-        .from("products")
-        .select("id, subcategory_id, in_stock"),
     ]);
 
     let parsedSettings = DEFAULT_SETTINGS;
@@ -57,13 +54,18 @@ export async function GET() {
     const hiddenSet = new Set(parsedSettings.hidden_ids);
     const hiddenCategorySet = new Set(parsedSettings.hidden_categories || []);
     const subcategories = subcategoriesRes.data || [];
-    const products = productsRes.data || [];
 
-    // Calculate in-stock count per subcategory
+    // لا نستعلم عن جدول المنتجات إلا عند تفعيل الإخفاء التلقائي للأقسام الفارغة
     const inStockPerSubcategory: Record<string, number> = {};
-    for (const p of products) {
-      if (p.subcategory_id && p.in_stock !== false) {
-        inStockPerSubcategory[p.subcategory_id] = (inStockPerSubcategory[p.subcategory_id] || 0) + 1;
+    if (parsedSettings.auto_hide_empty) {
+      const { data: productsData } = await supabaseAdmin
+        .from("products")
+        .select("subcategory_id")
+        .neq("in_stock", false);
+      for (const p of productsData || []) {
+        if (p.subcategory_id) {
+          inStockPerSubcategory[p.subcategory_id] = (inStockPerSubcategory[p.subcategory_id] || 0) + 1;
+        }
       }
     }
 

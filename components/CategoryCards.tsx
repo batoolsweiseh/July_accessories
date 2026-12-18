@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
+import LazyImage from "@/components/LazyImage";
+import { fetchSubcategoriesSettingsCached } from "@/lib/subcategoriesSettingsClient";
 
 const categories = [
   {
@@ -38,8 +39,7 @@ export default function CategoryCards() {
   const [hiddenCategories, setHiddenCategories] = useState<string[]>([]);
 
   useEffect(() => {
-    fetch("/api/subcategories-settings")
-      .then((res) => res.json())
+    fetchSubcategoriesSettingsCached()
       .then((data) => {
         if (data && Array.isArray(data.hidden_categories)) {
           setHiddenCategories(data.hidden_categories);
@@ -75,12 +75,11 @@ export default function CategoryCards() {
               aria-label={cat.label}
             >
               <div className="relative aspect-[4/5] sm:aspect-square w-full overflow-hidden rounded-lg sm:rounded-2xl bg-gray-50">
-                <Image
+                <LazyImage
                   src={cat.image}
                   alt={cat.label}
-                  fill
-                  sizes="(max-width: 640px) 50vw, 25vw"
-                  className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                  className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+                  rootMargin="120px 0px"
                 />
                 <div className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/50 to-transparent hidden sm:block" />
                 <div className="absolute inset-x-0 bottom-0 flex flex-col items-center justify-end pb-2 sm:pb-4 transition-all duration-500 ease-out hidden sm:flex">

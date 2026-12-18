@@ -3,8 +3,10 @@
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import ImageCropperModal from "@/components/ImageCropperModal";
+import LazyImage from "@/components/LazyImage";
 import { parseProductPieces, cleanDescriptionTags, ProductPiece } from "@/lib/productVariants";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
+import { compressImageToWebP, formatFileSize } from "@/lib/compressImage";
 import {
   fetchAdminData,
   createProduct,
@@ -590,6 +592,7 @@ export default function AdminPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
+  const imageSelectionTokenRef = useRef(0);
 
   /* ── Load Data ── */
   const loadData = async () => {
@@ -662,22 +665,28 @@ export default function AdminPage() {
   };
 
   /* ── Image handler ── */
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const url = URL.createObjectURL(file);
-      setImagePreviewUrl(url);
-      setCropperSrc(url);
-      setCropperOpen(true);
-    }
+    if (!file) return;
+
+    const token = ++imageSelectionTokenRef.current;
+    const rawPreviewUrl = URL.createObjectURL(file);
+    setCropperSrc(rawPreviewUrl);
+    setCropperOpen(true);
+
+    // Ensure imageFile is immediately compressed even if the user closes/cancels the cropper
+    const compressed = await compressImageToWebP(file);
+    if (imageSelectionTokenRef.current !== token) return;
+    setImageFile(compressed);
+    setImagePreviewUrl(URL.createObjectURL(compressed));
   };
 
   /* ── Crop complete handler ── */
   const handleCropComplete = (croppedFile: File, previewUrl: string) => {
+    imageSelectionTokenRef.current += 1;
     setImageFile(croppedFile);
     setImagePreviewUrl(previewUrl);
-    showToast("تم ضبط وتوسيط صورة المنتج بنجاح ✓", "success");
+    showToast(`تم قص وضغط الصورة بنجاح (${formatFileSize(croppedFile.size)}) ✓`, "success");
   };
 
   /* ── Reset Form ── */
@@ -744,7 +753,10 @@ export default function AdminPage() {
     formData.append("isTrending", String(isTrending));
     formData.append("hasColors", String(hasColors));
     formData.append("piecesJson", JSON.stringify(pieces.filter((p) => p.name.trim() && !isNaN(Number(p.price)))));
-    if (imageFile) formData.append("imageFile", imageFile);
+    if (imageFile) {
+      const readyFile = await compressImageToWebP(imageFile);
+      formData.append("imageFile", readyFile);
+    }
 
     let result;
     if (editingProduct) {
@@ -1079,6 +1091,12 @@ export default function AdminPage() {
                       onChange={handleImageChange}
                       className="hidden"
                     />
+                    {imageFile && (
+                      <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 flex items-center justify-between">
+                        <span>✓ مضغوطة لحماية السيرفر ({imageFile.type === "image/webp" ? "WebP" : "JPEG"})</span>
+                        <span className="font-mono font-bold" dir="ltr">{formatFileSize(imageFile.size)}</span>
+                      </p>
+                    )}
                   </div>
 
                   {/* Name */}
@@ -1414,13 +1432,11 @@ export default function AdminPage() {
                                 <td className="py-4 px-6 flex items-center gap-3">
                                   <div className="w-12 h-12 rounded-lg bg-slate-100 overflow-hidden border border-slate-200/60 flex-shrink-0 flex items-center justify-center">
                                     {product.image_url ? (
-                                      // eslint-disable-next-line @next/next/no-img-element
-                                      <img
+                                      <LazyImage
                                         src={getProxiedImageUrl(product.image_url)}
                                         alt={product.name}
                                         className="w-full h-full object-cover"
-                                        loading="lazy"
-                                        onError={(e) => { (e.target as HTMLImageElement).src = "/product-placeholder.png"; }}
+                                        rootMargin="150px 0px"
                                       />
                                     ) : (
                                       <i className="fa-regular fa-image text-slate-300" />

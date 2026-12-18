@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Header from "@/components/Header";
+import { getProxiedImageUrl } from "@/lib/imageUrl";
 
 interface UserProfile {
   id: string;
@@ -201,7 +202,7 @@ export default function MyAccountPage() {
   };
 
   const getRewardImage = (rew: LoyaltyReward) => {
-    if (rew.image) return rew.image;
+    if (rew.image) return getProxiedImageUrl(rew.image);
     const t = (rew.title || "").toLowerCase();
     if (t.includes("ساعة") || t.includes("watch")) return "/images/saat-markah-stati.png";
     if (t.includes("خاتم") || t.includes("ring")) return "/images/khatam-markah.png";
@@ -442,6 +443,9 @@ export default function MyAccountPage() {
                                                                 <img
                                                                   src={rewardImg}
                                                                   alt={rew.title}
+                                                                  loading="lazy"
+                                                                  decoding="async"
+                                                                  onError={(e) => { (e.target as HTMLImageElement).src = "/product-placeholder.png"; }}
                                                                   className="h-full w-full object-contain transition-transform hover:scale-105"
                                                                 />
                                                               ) : (

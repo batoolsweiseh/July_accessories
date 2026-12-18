@@ -3,6 +3,39 @@
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { cleanDescriptionTags } from "@/lib/productVariants";
+import { compressServerImage } from "@/lib/serverCompressImage";
+
+/**
+ * Compresses an uploaded product image and stores it in Supabase Storage with 1-year CDN caching.
+ */
+async function uploadProductImage(file: File): Promise<string> {
+  const originalExt = file.name.split(".").pop() || "webp";
+  const rawBuffer = Buffer.from(await file.arrayBuffer());
+  const { buffer, contentType, extension } = await compressServerImage(
+    rawBuffer,
+    originalExt,
+    file.type || "image/jpeg"
+  );
+
+  const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${extension}`;
+  const { error: uploadError } = await supabaseAdmin.storage
+    .from("products")
+    .upload(fileName, buffer, {
+      contentType,
+      cacheControl: "31536000",
+      upsert: true,
+    });
+
+  if (uploadError) {
+    throw new Error("Failed to upload image to storage: " + uploadError.message);
+  }
+
+  const { data: urlData } = supabaseAdmin.storage
+    .from("products")
+    .getPublicUrl(fileName);
+
+  return urlData.publicUrl;
+}
 
 export async function fetchAdminData() {
   try {
@@ -75,28 +108,7 @@ export async function createProduct(formData: FormData) {
     let imageUrl = "";
 
     if (file && file.size > 0) {
-      const fileExt = file.name.split(".").pop();
-      const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
-      
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      const { error: uploadError } = await supabaseAdmin.storage
-        .from("products")
-        .upload(fileName, buffer, {
-          contentType: file.type,
-          upsert: true,
-        });
-
-      if (uploadError) {
-        throw new Error("Failed to upload image to storage: " + uploadError.message);
-      }
-
-      const { data: urlData } = supabaseAdmin.storage
-        .from("products")
-        .getPublicUrl(fileName);
-
-      imageUrl = urlData.publicUrl;
+      imageUrl = await uploadProductImage(file);
     }
 
     const isValidUUID = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -146,6 +158,7 @@ export async function createProduct(formData: FormData) {
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
+    revalidatePath("/product/[id]", "page");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
@@ -183,6 +196,7 @@ export async function deleteProduct(id: string, imageUrl: string | null) {
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
+    revalidatePath("/product/[id]", "page");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
@@ -204,6 +218,7 @@ export async function toggleStock(id: string, currentInStock: boolean) {
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
+    revalidatePath("/product/[id]", "page");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
@@ -230,28 +245,7 @@ export async function updateProduct(id: string, formData: FormData) {
     let imageUrl = existingImageUrl || "";
 
     if (file && file.size > 0) {
-      const fileExt = file.name.split(".").pop();
-      const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
-
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      const { error: uploadError } = await supabaseAdmin.storage
-        .from("products")
-        .upload(fileName, buffer, {
-          contentType: file.type,
-          upsert: true,
-        });
-
-      if (uploadError) {
-        throw new Error("Failed to upload image to storage: " + uploadError.message);
-      }
-
-      const { data: urlData } = supabaseAdmin.storage
-        .from("products")
-        .getPublicUrl(fileName);
-
-      imageUrl = urlData.publicUrl;
+      imageUrl = await uploadProductImage(file);
 
       // Delete old image if it existed
       if (existingImageUrl) {
@@ -312,6 +306,7 @@ export async function updateProduct(id: string, formData: FormData) {
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
+    revalidatePath("/product/[id]", "page");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
@@ -685,6 +680,7 @@ export async function saveSubcategoriesSettingsAction(settings: {
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
+    revalidatePath("/product/[id]", "page");
     revalidatePath("/admin");
 
     return { success: true };

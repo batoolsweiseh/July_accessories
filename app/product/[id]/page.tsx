@@ -5,6 +5,9 @@ import Footer from "@/components/Footer";
 import ProductDetailClient from "@/components/ProductDetailClient";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { parseProductPieces, cleanDescriptionTags, ProductPiece } from "@/lib/productVariants";
+import { getProxiedImageUrl } from "@/lib/imageUrl";
+
+export const revalidate = 120;
 
 type Product = {
   id: number | string;
@@ -47,7 +50,7 @@ async function getProductById(id: string): Promise<Product | undefined> {
       desc: cleanDesc,
       fullDesc: cleanDesc,
       specs: [],
-      image: data.image_url,
+      image: getProxiedImageUrl(data.image_url),
       whatsapp: data.whatsapp_message || `https://wa.me/972597287067?text=أريد أطلب: ${data.name}`,
       hasColors,
       pieces,
@@ -80,7 +83,7 @@ async function getAllProducts(): Promise<Product[]> {
         desc: cleanDesc,
         fullDesc: cleanDesc,
         specs: [],
-        image: p.image_url,
+        image: getProxiedImageUrl(p.image_url),
         whatsapp: p.whatsapp_message || `https://wa.me/972597287067?text=أريد أطلب: ${p.name}`,
         hasColors,
         pieces,

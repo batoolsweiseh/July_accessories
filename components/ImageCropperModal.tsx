@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { exportCanvasToCompressedWebP } from "@/lib/compressImage";
 
 interface ImageCropperModalProps {
   isOpen: boolean;
@@ -118,7 +119,7 @@ export default function ImageCropperModal({
   };
 
   /* ── قص الصورة وإنشاء الملف ── */
-  const handleCrop = () => {
+  const handleCrop = async () => {
     if (!imageRef.current || !containerRef.current) return;
 
     const img = imageRef.current;
@@ -161,37 +162,11 @@ export default function ImageCropperModal({
     ctx.drawImage(img, drawX, drawY, renderedWidth, renderedHeight);
     ctx.restore();
 
-    // تصدير الصورة بصيغة WebP المضغوطة فائقة الخفة وبأعلى نقاوة بصرية
-    const exportFormat = "image/webp";
-    const exportQuality = 0.80; // نقاوة 80% تخفض الحجم بنسبة 85% مع الحفاظ على النقاء
-
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          // بديل احتياطي إذا لم يدعم المتصفح WebP
-          canvas.toBlob(
-            (fallbackBlob) => {
-              if (!fallbackBlob) return;
-              const cleanName = fileName.replace(/\.[^/.]+$/, "") + ".jpg";
-              const file = new File([fallbackBlob], cleanName, { type: "image/jpeg" });
-              const previewUrl = URL.createObjectURL(fallbackBlob);
-              onCropComplete(file, previewUrl);
-              onClose();
-            },
-            "image/jpeg",
-            0.80
-          );
-          return;
-        }
-        const cleanName = fileName.replace(/\.[^/.]+$/, "") + ".webp";
-        const file = new File([blob], cleanName, { type: "image/webp" });
-        const previewUrl = URL.createObjectURL(blob);
-        onCropComplete(file, previewUrl);
-        onClose();
-      },
-      exportFormat,
-      exportQuality
-    );
+    const exported = await exportCanvasToCompressedWebP(canvas, fileName, 85);
+    if (!exported) return;
+    const previewUrl = URL.createObjectURL(exported.blob);
+    onCropComplete(exported.file, previewUrl);
+    onClose();
   };
 
   if (!mounted || !isOpen || !imageSrc) return null;

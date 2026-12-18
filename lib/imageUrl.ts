@@ -6,6 +6,9 @@
 export function getProxiedImageUrl(url: string | null | undefined): string {
   if (!url) return "/product-placeholder.png";
 
+  // إذا كان الرابط بالفعل عبر البروكسي لا نكرر التحويل
+  if (url.startsWith("/api/img?")) return url;
+
   // أي رابط Supabase أو رابط خارجي يمر عبر الـ Proxy المحمي لتقليل استهلاك السيرفر
   if (url.startsWith("http")) {
     return `/api/img?url=${encodeURIComponent(url)}`;
@@ -13,4 +16,9 @@ export function getProxiedImageUrl(url: string | null | undefined): string {
 
   // مسار نسبي
   return url;
+}
+
+export function shouldBypassNextImageOptimizer(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return url.startsWith("http") || url.startsWith("/api/img");
 }
