@@ -513,7 +513,7 @@ export default function ProductSlider() {
     if (!shouldLoad) return;
 
     // 1. قراءة الكاش المحلي عند الاقتراب من القسم لتفادي طلب الشبكة المتكرر
-    const CACHE_VERSION = "v3-lazy-webp";
+    const CACHE_VERSION = "v4-sync";
     const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
     let hasFreshCache = false;
     try {
@@ -548,7 +548,9 @@ export default function ProductSlider() {
         if (!res.ok) throw new Error("Failed to fetch products");
         const json = await res.json();
         
-        const allProds: Product[] = (json.data || []).map((p: any) => {
+        if (!Array.isArray(json.data)) throw new Error("Invalid products payload");
+
+        const allProds: Product[] = json.data.map((p: any) => {
           const desc = p.description || "";
           const isNew = !!p.is_new || desc.includes("[tag:new]");
           const isTrending = !!p.is_trending || desc.includes("[tag:trending]");
@@ -577,10 +579,10 @@ export default function ProductSlider() {
         const setsData = filterSlider("sets");
         const watchesData = filterSlider("watches");
 
-        if (accData.length > 0) setAccessories(accData);
-        if (bagsData.length > 0) setBags(bagsData);
-        if (setsData.length > 0) setSets(setsData);
-        if (watchesData.length > 0) setWatches(watchesData);
+        setAccessories(accData);
+        setBags(bagsData);
+        setSets(setsData);
+        setWatches(watchesData);
 
         // حفظ في الكاش المحلي مع الطابع الزمني لتخفيف استهلاك السيرفر
         try {
@@ -655,6 +657,11 @@ export default function ProductSlider() {
           )}
           {bags.length > 0 && (
             <SectionSlider title="BAGS" titleAr="شنط" products={bags} />
+          )}
+          {accessories.length === 0 && sets.length === 0 && watches.length === 0 && bags.length === 0 && (
+            <p className="text-center text-sm text-black/45 py-4" dir="rtl">
+              لا توجد منتجات مضافة حالياً.
+            </p>
           )}
         </div>
       )}
