@@ -4,7 +4,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import ProductDetailClient from "@/components/ProductDetailClient";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { parseProductPieces, cleanDescriptionTags, ProductPiece } from "@/lib/productVariants";
+import { parseProductPieces, cleanDescriptionTags, buildProductImagesList, ProductPiece } from "@/lib/productVariants";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
 
 export const revalidate = 120;
@@ -20,6 +20,7 @@ type Product = {
   fullDesc: string;
   specs: { label: string; value: string }[];
   image?: string;
+  images?: string[];
   whatsapp: string;
   hasColors?: boolean;
   pieces?: ProductPiece[];
@@ -41,6 +42,7 @@ async function getProductById(id: string): Promise<Product | undefined> {
     const isNew = data.is_new || desc.includes("[tag:new]");
     const hasColors = desc.includes("[tag:colors]");
     const pieces = parseProductPieces(desc);
+    const images = buildProductImagesList(data.image_url, desc).map(getProxiedImageUrl);
     return {
       id: data.id,
       name: data.name,
@@ -50,7 +52,8 @@ async function getProductById(id: string): Promise<Product | undefined> {
       desc: cleanDesc,
       fullDesc: cleanDesc,
       specs: [],
-      image: getProxiedImageUrl(data.image_url),
+      image: images[0] || getProxiedImageUrl(data.image_url),
+      images,
       whatsapp: data.whatsapp_message || `https://wa.me/972597287067?text=أريد أطلب: ${data.name}`,
       hasColors,
       pieces,
@@ -74,6 +77,7 @@ async function getAllProducts(): Promise<Product[]> {
       const isNew = p.is_new || desc.includes("[tag:new]");
       const hasColors = desc.includes("[tag:colors]");
       const pieces = parseProductPieces(desc);
+      const images = buildProductImagesList(p.image_url, desc).map(getProxiedImageUrl);
       return {
         id: p.id,
         name: p.name,
@@ -83,7 +87,8 @@ async function getAllProducts(): Promise<Product[]> {
         desc: cleanDesc,
         fullDesc: cleanDesc,
         specs: [],
-        image: getProxiedImageUrl(p.image_url),
+        image: images[0] || getProxiedImageUrl(p.image_url),
+        images,
         whatsapp: p.whatsapp_message || `https://wa.me/972597287067?text=أريد أطلب: ${p.name}`,
         hasColors,
         pieces,

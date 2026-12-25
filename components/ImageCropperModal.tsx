@@ -235,7 +235,7 @@ export default function ImageCropperModal({
                 pointerEvents: "none",
               }}
               className="object-contain"
-              crossOrigin="anonymous"
+              crossOrigin={imageSrc.startsWith("http") ? "anonymous" : undefined}
             />
 
             {/* شبكة الإرشاد التوضيحية (Grid overlay) */}

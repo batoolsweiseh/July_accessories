@@ -13,6 +13,7 @@ type Product = {
   price: number;
   subcategory: string;
   image: string;
+  images?: string[];
   isFeatured?: boolean;
   inStock?: boolean;
   isNew?: boolean;
@@ -308,6 +309,16 @@ export default function CategoryClient({
                   rootMargin="140px 0px"
                 />
 
+                {product.images && product.images.length > 1 && (
+                  <span
+                    dir="ltr"
+                    className="absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/65 text-white px-2 py-0.5 text-[9px] font-mono font-bold shadow pointer-events-none"
+                  >
+                    <i className="fa-regular fa-images text-[9px]" />
+                    {product.images.length}
+                  </span>
+                )}
+
                 {/* مؤشر التكبير عند التحويم */}
                 <div className="absolute inset-0 bg-black/15 opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
                   <span className="bg-white/90 text-black rounded-full p-1.5 shadow-md">
@@ -457,6 +468,7 @@ export default function CategoryClient({
         isOpen={!!previewProduct}
         onClose={() => setPreviewProduct(null)}
         src={previewProduct?.image || "/product-placeholder.png"}
+        images={previewProduct?.images}
         alt={previewProduct?.name}
         title={previewProduct?.name}
         price={previewProduct ? `${previewProduct.price} ₪` : undefined}
@@ -473,6 +485,7 @@ export default function CategoryClient({
                 name: quickViewProduct.name,
                 price: quickViewProduct.price,
                 image: quickViewProduct.image,
+                images: quickViewProduct.images,
                 category: quickViewProduct.subcategory,
                 inStock: quickViewProduct.inStock,
                 isFeatured: quickViewProduct.isFeatured,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useCart } from "@/lib/useCart";
@@ -11,6 +11,7 @@ export type QuickViewProduct = {
   name: string;
   price: number | string;
   image: string;
+  images?: string[];
   category?: string;
   description?: string;
   inStock?: boolean;
@@ -42,7 +43,16 @@ export default function ProductQuickViewModal({
   const [quantity, setQuantity] = useState(1);
   const [adding, setAdding] = useState(false);
   const [fav, setFav] = useState(isFavorite);
+  const [activeImgIndex, setActiveImgIndex] = useState(0);
+  const touchStartX = useRef<number | null>(null);
   const { addToCart } = useCart();
+
+  const gallery = useMemo(() => {
+    if (!product) return [];
+    const list = (product.images && product.images.length > 0 ? product.images : [product.image]).filter(Boolean);
+    const unique = Array.from(new Set(list));
+    return unique.length > 0 ? unique : ["/product-placeholder.png"];
+  }, [product]);
 
   useEffect(() => {
     setMounted(true);
@@ -52,6 +62,7 @@ export default function ProductQuickViewModal({
     if (isOpen && product) {
       setQuantity(1);
       setSelectedColor("ذهبي");
+      setActiveImgIndex(0);
       setFav(isFavorite);
       if (product.pieces && product.pieces.length > 0) {
         setSelectedPiece(product.pieces[0]);
@@ -171,54 +182,134 @@ export default function ProductQuickViewModal({
 
         {/* محتوى المودال القابل للتمرير */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3 sm:py-4 space-y-3.5 bg-[#fffcfd]">
-          {/* صورة المنتج الرئيسية */}
-          <div className="relative aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[280px] w-full rounded-2xl overflow-hidden bg-neutral-900 border border-black/10 shadow-sm flex items-center justify-center">
-            {/* بادج (الأكثر طلباً / جديد / مميز) */}
-            <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5 z-10">
-              {product.isTrending && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
-                  🔥 الأكثر طلباً
-                </span>
+          {/* صورة المنتج الرئيسية + معرض الصور */}
+          <div className="space-y-2">
+            <div
+              className="relative aspect-[4/3] sm:aspect-square max-h-[220px] sm:max-h-[280px] w-full rounded-2xl overflow-hidden bg-neutral-900 border border-black/10 shadow-sm flex items-center justify-center"
+              onTouchStart={(e) => {
+                if (gallery.length > 1 && e.touches.length === 1) {
+                  touchStartX.current = e.touches[0].clientX;
+                }
+              }}
+              onTouchEnd={(e) => {
+                if (gallery.length <= 1 || touchStartX.current === null) return;
+                const delta = e.changedTouches[0].clientX - touchStartX.current;
+                touchStartX.current = null;
+                if (Math.abs(delta) > 40) {
+                  setActiveImgIndex((prev) =>
+                    delta < 0 ? (prev + 1) % gallery.length : (prev - 1 + gallery.length) % gallery.length
+                  );
+                }
+              }}
+            >
+              {/* بادج (الأكثر طلباً / جديد / مميز) */}
+              <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5 z-10">
+                {product.isTrending && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
+                    🔥 الأكثر طلباً
+                  </span>
+                )}
+                {product.isNew && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
+                    ✦ جديد
+                  </span>
+                )}
+                {product.isFeatured && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
+                    ★ مميز
+                  </span>
+                )}
+              </div>
+
+              {gallery.length > 1 && (
+                <div
+                  dir="ltr"
+                  className="absolute top-2.5 left-2.5 z-10 rounded-full bg-black/70 text-white px-2 py-0.5 text-[10px] font-mono font-bold border border-white/15"
+                >
+                  {activeImgIndex + 1} / {gallery.length}
+                </div>
               )}
-              {product.isNew && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
-                  ✦ جديد
-                </span>
+
+              {/* شارة اللون المختار في زاوية الصورة (تظهر فقط إذا كان هناك ألوان) */}
+              {showColors && (
+                <div className="absolute bottom-2.5 right-2.5 bg-black/80 backdrop-blur-md text-white text-[10px] sm:text-[11px] font-bold px-2.5 py-1 rounded-full shadow-md z-10 flex items-center gap-1.5 border border-white/10">
+                  {selectedColor === "ذهبي" ? (
+                    <>
+                      <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-amber-600 via-amber-400 to-amber-200 border border-amber-300 shadow-sm flex-shrink-0" />
+                      <span>ذهبي</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-slate-400 via-slate-200 to-white border border-slate-300 shadow-sm flex-shrink-0" />
+                      <span>فضي</span>
+                    </>
+                  )}
+                </div>
               )}
-              {product.isFeatured && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 text-white px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold shadow-md">
-                  ★ مميز
-                </span>
+
+              {/* الصورة */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={gallery[Math.min(activeImgIndex, gallery.length - 1)] || "/product-placeholder.png"}
+                alt={product.name}
+                className="w-full h-full object-contain transition-transform duration-500 hover:scale-105"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = "/product-placeholder.png";
+                }}
+              />
+
+              {gallery.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImgIndex((prev) => (prev - 1 + gallery.length) % gallery.length)}
+                    aria-label="الصورة السابقة"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 shadow transition active:scale-95"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImgIndex((prev) => (prev + 1) % gallery.length)}
+                    aria-label="الصورة التالية"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 shadow transition active:scale-95"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="15 18 9 12 15 6" />
+                    </svg>
+                  </button>
+                </>
               )}
             </div>
 
-            {/* شارة اللون المختار في زاوية الصورة (تظهر فقط إذا كان هناك ألوان) */}
-            {showColors && (
-              <div className="absolute bottom-2.5 right-2.5 bg-black/80 backdrop-blur-md text-white text-[10px] sm:text-[11px] font-bold px-2.5 py-1 rounded-full shadow-md z-10 flex items-center gap-1.5 border border-white/10">
-                {selectedColor === "ذهبي" ? (
-                  <>
-                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-amber-600 via-amber-400 to-amber-200 border border-amber-300 shadow-sm flex-shrink-0" />
-                    <span>ذهبي</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-slate-400 via-slate-200 to-white border border-slate-300 shadow-sm flex-shrink-0" />
-                    <span>فضي</span>
-                  </>
-                )}
+            {gallery.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {gallery.map((imgUrl, idx) => (
+                  <button
+                    key={`${imgUrl}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImgIndex(idx)}
+                    className={`relative h-12 w-12 flex-shrink-0 rounded-xl overflow-hidden border-2 transition ${
+                      idx === activeImgIndex
+                        ? "border-[#E0457D] ring-2 ring-[#E0457D]/25"
+                        : "border-black/15 opacity-70 hover:opacity-100"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={imgUrl}
+                      alt={`${product.name} ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = "/product-placeholder.png";
+                      }}
+                    />
+                  </button>
+                ))}
               </div>
             )}
-
-            {/* الصورة */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={product.image || "/product-placeholder.png"}
-              alt={product.name}
-              className="w-full h-full object-contain transition-transform duration-500 hover:scale-105"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = "/product-placeholder.png";
-              }}
-            />
           </div>
 
           {/* شريط السعر + المفضلة + اسم المنتج */}

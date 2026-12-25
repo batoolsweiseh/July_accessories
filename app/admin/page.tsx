@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import ImageCropperModal from "@/components/ImageCropperModal";
 import LazyImage from "@/components/LazyImage";
-import { parseProductPieces, cleanDescriptionTags, ProductPiece } from "@/lib/productVariants";
+import { parseProductPieces, cleanDescriptionTags, buildProductImagesList, ProductPiece } from "@/lib/productVariants";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
 import { compressImageToWebP, formatFileSize } from "@/lib/compressImage";
 import {
@@ -51,6 +51,16 @@ type Product = {
 };
 
 type Toast = { message: string; type: "success" | "error" };
+
+type GalleryImageItem = {
+  id: string;
+  previewUrl: string;
+  file?: File;
+  existingUrl?: string;
+  sizeBytes?: number;
+};
+
+const MAX_GALLERY_IMAGES = 12;
 
 /* ─── Fallback data ─── */
 const FALLBACK_CATEGORIES: Category[] = [
@@ -565,10 +575,13 @@ export default function AdminPage() {
   const [isTrending, setIsTrending] = useState(false);
   const [hasColors, setHasColors] = useState(false);
   const [pieces, setPieces] = useState<{ name: string; price: string | number; hasColors?: boolean }[]>([]);
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [galleryImages, setGalleryImages] = useState<GalleryImageItem[]>([]);
+  const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
+  const [isCompressingImages, setIsCompressingImages] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [cropperOpen, setCropperOpen] = useState(false);
   const [cropperSrc, setCropperSrc] = useState<string | null>(null);
+  const [cropperTargetId, setCropperTargetId] = useState<string | null>(null);
 
   /* Table filters & pagination */
   const [searchQuery, setSearchQuery] = useState("");
@@ -664,33 +677,123 @@ export default function AdminPage() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  /* ── Image handler ── */
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  /* ── Image handlers (Multi-image support + auto WebP compression) ── */
+  const processSelectedFiles = async (rawFiles: File[]) => {
+    const validFiles = rawFiles.filter((f) => !f.type || f.type.startsWith("image/"));
+    if (validFiles.length === 0) return;
+
+    const remainingSlots = MAX_GALLERY_IMAGES - galleryImages.length;
+    if (remainingSlots <= 0) {
+      showToast(`الحد الأقصى هو ${MAX_GALLERY_IMAGES} صورة للمنتج الواحد`, "error");
+      return;
+    }
+
+    const filesToProcess = validFiles.slice(0, remainingSlots);
+    if (validFiles.length > remainingSlots) {
+      showToast(`تم أخذ أول ${remainingSlots} صور فقط (الحد الأقصى ${MAX_GALLERY_IMAGES})`, "error");
+    }
 
     const token = ++imageSelectionTokenRef.current;
-    const rawPreviewUrl = URL.createObjectURL(file);
-    setCropperSrc(rawPreviewUrl);
-    setCropperOpen(true);
+    setIsCompressingImages(true);
+    try {
+      const prepared: GalleryImageItem[] = await Promise.all(
+        filesToProcess.map(async (file, idx) => {
+          const compressed = await compressImageToWebP(file);
+          return {
+            id: `img-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+            previewUrl: URL.createObjectURL(compressed),
+            file: compressed,
+            sizeBytes: compressed.size,
+          };
+        })
+      );
 
-    // Ensure imageFile is immediately compressed even if the user closes/cancels the cropper
-    const compressed = await compressImageToWebP(file);
-    if (imageSelectionTokenRef.current !== token) return;
-    setImageFile(compressed);
-    setImagePreviewUrl(URL.createObjectURL(compressed));
+      if (imageSelectionTokenRef.current !== token) return;
+
+      const startIndex = galleryImages.length;
+      setGalleryImages((prev) => [...prev, ...prepared].slice(0, MAX_GALLERY_IMAGES));
+      setActiveGalleryIndex(startIndex === 0 ? 0 : startIndex);
+
+      if (prepared.length === 1) {
+        setCropperTargetId(prepared[0].id);
+        setCropperSrc(prepared[0].previewUrl);
+        setCropperOpen(true);
+      } else {
+        const totalSize = prepared.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
+        showToast(`تمت إضافة وضغط ${prepared.length} صور بنجاح (${formatFileSize(totalSize)}) ✓`, "success");
+      }
+    } finally {
+      setIsCompressingImages(false);
+    }
+  };
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (files.length === 0) return;
+    await processSelectedFiles(files);
+  };
+
+  const handleImageDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFiles(false);
+    const files = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    if (files.length === 0) return;
+    await processSelectedFiles(files);
+  };
+
+  const openCropperForItem = (item: GalleryImageItem) => {
+    setCropperTargetId(item.id);
+    setCropperSrc(item.previewUrl);
+    setCropperOpen(true);
+  };
+
+  const handleRemoveGalleryImage = (idxToRemove: number) => {
+    setGalleryImages((prev) => {
+      const next = prev.filter((_, i) => i !== idxToRemove);
+      setActiveGalleryIndex((curr) => {
+        if (next.length === 0) return 0;
+        if (curr >= next.length) return next.length - 1;
+        if (curr > idxToRemove) return curr - 1;
+        return curr;
+      });
+      return next;
+    });
+  };
+
+  const handleSetMainGalleryImage = (idxToPromote: number) => {
+    if (idxToPromote <= 0) return;
+    setGalleryImages((prev) => {
+      if (idxToPromote >= prev.length) return prev;
+      const target = prev[idxToPromote];
+      const rest = prev.filter((_, i) => i !== idxToPromote);
+      return [target, ...rest];
+    });
+    setActiveGalleryIndex(0);
+    showToast("تم تعيين الصورة كصورة رئيسية للمنتج ✓", "success");
   };
 
   /* ── Crop complete handler ── */
   const handleCropComplete = (croppedFile: File, previewUrl: string) => {
-    imageSelectionTokenRef.current += 1;
-    setImageFile(croppedFile);
-    setImagePreviewUrl(previewUrl);
+    setGalleryImages((prev) =>
+      prev.map((item) =>
+        item.id === cropperTargetId
+          ? {
+              ...item,
+              file: croppedFile,
+              existingUrl: undefined,
+              previewUrl,
+              sizeBytes: croppedFile.size,
+            }
+          : item
+      )
+    );
     showToast(`تم قص وضغط الصورة بنجاح (${formatFileSize(croppedFile.size)}) ✓`, "success");
   };
 
   /* ── Reset Form ── */
   const resetForm = () => {
+    imageSelectionTokenRef.current += 1;
     setEditingProduct(null);
     setName("");
     setPrice("");
@@ -703,13 +806,16 @@ export default function AdminPage() {
     setIsTrending(false);
     setHasColors(false);
     setPieces([]);
-    setImageFile(null);
-    setImagePreviewUrl(null);
+    setGalleryImages([]);
+    setActiveGalleryIndex(0);
+    setCropperTargetId(null);
+    setCropperSrc(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   /* ── Start Edit ── */
   const handleStartEdit = (product: Product) => {
+    imageSelectionTokenRef.current += 1;
     setEditingProduct(product);
     setName(product.name);
     setPrice(String(product.price));
@@ -724,8 +830,18 @@ export default function AdminPage() {
     setIsTrending(rawDesc.includes("[tag:trending]"));
     setHasColors(rawDesc.includes("[tag:colors]"));
     setPieces(parseProductPieces(rawDesc));
-    setImageFile(null);
-    setImagePreviewUrl(product.image_url ? getProxiedImageUrl(product.image_url) : null);
+
+    const existingUrls = buildProductImagesList(product.image_url, rawDesc);
+    setGalleryImages(
+      existingUrls.map((rawUrl, idx) => ({
+        id: `existing-${product.id}-${idx}`,
+        existingUrl: rawUrl,
+        previewUrl: getProxiedImageUrl(rawUrl),
+      }))
+    );
+    setActiveGalleryIndex(0);
+    setCropperTargetId(null);
+    setCropperSrc(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
 
     // Scroll form into view on mobile
@@ -753,10 +869,20 @@ export default function AdminPage() {
     formData.append("isTrending", String(isTrending));
     formData.append("hasColors", String(hasColors));
     formData.append("piecesJson", JSON.stringify(pieces.filter((p) => p.name.trim() && !isNaN(Number(p.price)))));
-    if (imageFile) {
-      const readyFile = await compressImageToWebP(imageFile);
-      formData.append("imageFile", readyFile);
+
+    const imageManifest: ({ type: "existing"; url: string } | { type: "upload"; fileIndex: number })[] = [];
+    let uploadIdx = 0;
+
+    for (const item of galleryImages) {
+      if (item.file) {
+        const readyFile = await compressImageToWebP(item.file);
+        formData.append("imageFiles", readyFile);
+        imageManifest.push({ type: "upload", fileIndex: uploadIdx++ });
+      } else if (item.existingUrl) {
+        imageManifest.push({ type: "existing", url: item.existingUrl });
+      }
     }
+    formData.append("imageManifestJson", JSON.stringify(imageManifest));
 
     let result;
     if (editingProduct) {
@@ -1043,60 +1169,220 @@ export default function AdminPage() {
                 )}
 
                 <form onSubmit={handleSubmit} className="space-y-5">
-                  {/* Image Upload */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-bold text-slate-700">صورة المنتج</label>
-                      {imagePreviewUrl && (
+                  {/* Multi-Image Upload */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <label className="block text-xs font-bold text-slate-700">صور المنتج</label>
+                        {galleryImages.length > 0 && (
+                          <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            {galleryImages.length} / {MAX_GALLERY_IMAGES}
+                          </span>
+                        )}
+                      </div>
+                      {galleryImages.length > 0 && galleryImages.length < MAX_GALLERY_IMAGES && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setCropperSrc(imagePreviewUrl);
-                            setCropperOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E0457D] hover:underline"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isCompressingImages}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E0457D] hover:bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 transition disabled:opacity-50"
                         >
-                          <span>✂️</span>
-                          <span>تحريك / قص الصورة</span>
+                          <span>+</span>
+                          <span>إضافة صور</span>
                         </button>
                       )}
                     </div>
-                    <div
-                      onClick={() => fileInputRef.current?.click()}
-                      className="border-2 border-dashed border-slate-200 hover:border-slate-400 rounded-xl cursor-pointer aspect-video flex flex-col items-center justify-center bg-slate-50 overflow-hidden relative group transition-colors"
-                    >
-                      {imagePreviewUrl ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={imagePreviewUrl}
-                            alt="Preview"
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold">
-                            تغيير الصورة
-                          </div>
-                        </>
-                      ) : (
+
+                    {galleryImages.length === 0 ? (
+                      <div
+                        onClick={() => fileInputRef.current?.click()}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setIsDraggingFiles(true);
+                        }}
+                        onDragLeave={() => setIsDraggingFiles(false)}
+                        onDrop={handleImageDrop}
+                        className={`border-2 border-dashed rounded-xl cursor-pointer aspect-video flex flex-col items-center justify-center overflow-hidden relative group transition-colors ${
+                          isDraggingFiles
+                            ? "border-[#E0457D] bg-rose-50/60"
+                            : "border-slate-200 hover:border-slate-400 bg-slate-50"
+                        }`}
+                      >
                         <div className="text-center p-4 space-y-2">
-                          <i className="fa-regular fa-image text-3xl text-slate-400 group-hover:text-slate-600 transition-colors" />
-                          <p className="text-xs text-slate-500">اضغط لرفع صورة المنتج</p>
+                          {isCompressingImages ? (
+                            <>
+                              <i className="fa-solid fa-circle-notch animate-spin text-2xl text-[#E0457D]" />
+                              <p className="text-xs font-semibold text-slate-600">جاري ضغط الصور...</p>
+                            </>
+                          ) : (
+                            <>
+                              <i className="fa-regular fa-images text-3xl text-slate-400 group-hover:text-slate-600 transition-colors" />
+                              <p className="text-xs font-semibold text-slate-600">
+                                اضغطي لرفع صورة أو عدة صور للمنتج
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                يمكنكِ تحديد أكثر من صورة معاً • تُضغط تلقائياً بصيغة WebP
+                              </p>
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    ) : (
+                      (() => {
+                        const safeIdx = Math.min(activeGalleryIndex, galleryImages.length - 1);
+                        const activeItem = galleryImages[safeIdx];
+                        const uploadedItems = galleryImages.filter((item) => !!item.file);
+                        const totalNewBytes = uploadedItems.reduce(
+                          (sum, item) => sum + (item.sizeBytes || item.file?.size || 0),
+                          0
+                        );
+
+                        return (
+                          <div
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setIsDraggingFiles(true);
+                            }}
+                            onDragLeave={() => setIsDraggingFiles(false)}
+                            onDrop={handleImageDrop}
+                            className={`space-y-2.5 rounded-xl p-2 border transition-colors ${
+                              isDraggingFiles ? "border-[#E0457D] bg-rose-50/40" : "border-slate-200 bg-slate-50/60"
+                            }`}
+                          >
+                            {/* Featured preview of currently selected photo */}
+                            <div className="relative aspect-video rounded-xl overflow-hidden bg-white border border-slate-200 group">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={activeItem.previewUrl}
+                                alt={`صورة المنتج ${safeIdx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                                {safeIdx === 0 ? (
+                                  <span className="rounded-full bg-neutral-900/90 text-white px-2.5 py-0.5 text-[10px] font-bold shadow">
+                                    الصورة الرئيسية
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetMainGalleryImage(safeIdx)}
+                                    className="rounded-full bg-white/95 hover:bg-neutral-900 hover:text-white text-neutral-800 px-2.5 py-0.5 text-[10px] font-bold shadow border border-black/10 transition"
+                                  >
+                                    ★ تعيين كرئيسية
+                                  </button>
+                                )}
+                              </div>
+                              <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openCropperForItem(activeItem)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-white/95 hover:bg-white text-[#E0457D] px-2.5 py-1 text-[11px] font-bold shadow border border-black/10"
+                                >
+                                  <span>✂️</span>
+                                  <span>قص</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveGalleryImage(safeIdx)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 text-[11px] font-bold shadow"
+                                  title="حذف هذه الصورة"
+                                >
+                                  <i className="fa-solid fa-trash-can text-[10px]" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Thumbnails strip + Add more slot */}
+                            <div className="grid grid-cols-4 gap-2">
+                              {galleryImages.map((item, idx) => {
+                                const isActive = idx === safeIdx;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    onClick={() => setActiveGalleryIndex(idx)}
+                                    className={`relative aspect-square rounded-lg overflow-hidden border-2 cursor-pointer bg-white group/thumb transition ${
+                                      isActive
+                                        ? "border-[#E0457D] ring-2 ring-[#E0457D]/20"
+                                        : "border-slate-200 hover:border-slate-400"
+                                    }`}
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={item.previewUrl}
+                                      alt={`صورة ${idx + 1}`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    {idx === 0 && (
+                                      <span className="absolute top-1 right-1 rounded bg-neutral-900/85 text-white px-1 py-0.2 text-[8px] font-bold">
+                                        رئيسية
+                                      </span>
+                                    )}
+                                    {item.sizeBytes ? (
+                                      <span
+                                        dir="ltr"
+                                        className="absolute bottom-0.5 right-0.5 rounded bg-black/65 text-white px-1 text-[8px] font-mono"
+                                      >
+                                        {formatFileSize(item.sizeBytes)}
+                                      </span>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleRemoveGalleryImage(idx);
+                                      }}
+                                      className="absolute top-1 left-1 w-4 h-4 rounded-full bg-black/70 hover:bg-rose-600 text-white text-[9px] flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover/thumb:opacity-100 transition"
+                                      title="حذف الصورة"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                );
+                              })}
+
+                              {galleryImages.length < MAX_GALLERY_IMAGES && (
+                                <button
+                                  type="button"
+                                  onClick={() => fileInputRef.current?.click()}
+                                  disabled={isCompressingImages}
+                                  className="aspect-square rounded-lg border-2 border-dashed border-slate-300 hover:border-[#E0457D] bg-white hover:bg-rose-50/40 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-[#E0457D] transition disabled:opacity-50"
+                                  title="إضافة صور أخرى"
+                                >
+                                  {isCompressingImages ? (
+                                    <i className="fa-solid fa-circle-notch animate-spin text-sm" />
+                                  ) : (
+                                    <>
+                                      <i className="fa-solid fa-plus text-sm" />
+                                      <span className="text-[9px] font-bold">إضافة</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+
+                            {uploadedItems.length > 0 && (
+                              <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 flex items-center justify-between">
+                                <span>
+                                  ✓ {uploadedItems.length} {uploadedItems.length === 1 ? "صورة مضغوطة" : "صور مضغوطة"} (WebP)
+                                </span>
+                                <span className="font-mono font-bold" dir="ltr">
+                                  {formatFileSize(totalNewBytes)}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()
+                    )}
+
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept="image/*"
+                      multiple
                       onChange={handleImageChange}
                       className="hidden"
                     />
-                    {imageFile && (
-                      <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 flex items-center justify-between">
-                        <span>✓ مضغوطة لحماية السيرفر ({imageFile.type === "image/webp" ? "WebP" : "JPEG"})</span>
-                        <span className="font-mono font-bold" dir="ltr">{formatFileSize(imageFile.size)}</span>
-                      </p>
-                    )}
                   </div>
 
                   {/* Name */}
@@ -1430,17 +1716,27 @@ export default function AdminPage() {
                               >
                                 {/* Image + Name */}
                                 <td className="py-4 px-6 flex items-center gap-3">
-                                  <div className="w-12 h-12 rounded-lg bg-slate-100 overflow-hidden border border-slate-200/60 flex-shrink-0 flex items-center justify-center">
-                                    {product.image_url ? (
-                                      <LazyImage
-                                        src={getProxiedImageUrl(product.image_url)}
-                                        alt={product.name}
-                                        className="w-full h-full object-cover"
-                                        rootMargin="150px 0px"
-                                      />
-                                    ) : (
-                                      <i className="fa-regular fa-image text-slate-300" />
-                                    )}
+                                  <div className="relative w-12 h-12 rounded-lg bg-slate-100 overflow-hidden border border-slate-200/60 flex-shrink-0 flex items-center justify-center">
+                                    {(() => {
+                                      const rowImages = buildProductImagesList(product.image_url, product.description);
+                                      return rowImages.length > 0 ? (
+                                        <>
+                                          <LazyImage
+                                            src={getProxiedImageUrl(rowImages[0])}
+                                            alt={product.name}
+                                            className="w-full h-full object-cover"
+                                            rootMargin="150px 0px"
+                                          />
+                                          {rowImages.length > 1 && (
+                                            <span className="absolute bottom-0.5 left-0.5 rounded bg-black/75 text-white px-1 text-[9px] font-bold leading-tight">
+                                              +{rowImages.length - 1}
+                                            </span>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <i className="fa-regular fa-image text-slate-300" />
+                                      );
+                                    })()}
                                   </div>
                                   <div className="min-w-0">
                                     <h4
@@ -1633,7 +1929,10 @@ export default function AdminPage() {
         isOpen={cropperOpen}
         onClose={() => setCropperOpen(false)}
         imageSrc={cropperSrc}
-        fileName={imageFile?.name || `${name.trim() || "product"}.jpg`}
+        fileName={
+          galleryImages.find((g) => g.id === cropperTargetId)?.file?.name ||
+          `${name.trim() || "product"}.webp`
+        }
         onCropComplete={handleCropComplete}
       />
     </div>

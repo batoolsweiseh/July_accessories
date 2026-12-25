@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { parseProductPieces } from "@/lib/productVariants";
+import { parseProductPieces, buildProductImagesList } from "@/lib/productVariants";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import CategoryClient from "./CategoryClient";
@@ -190,13 +190,15 @@ export default async function CategoryPage({
     const hasColors = desc.includes("[tag:colors]");
     const pieces = parseProductPieces(desc);
     const subcategoryTitle = subcategoryMap.get(p.subcategory_id) || "عام";
+    const images = buildProductImagesList(p.image_url, desc).map(getProxiedImageUrl);
 
     return {
       id: p.id,
       name: p.name,
       price: Number(p.price),
       subcategory: subcategoryTitle,
-      image: getProxiedImageUrl(p.image_url),
+      image: images[0] || getProxiedImageUrl(p.image_url),
+      images,
       isFeatured: !!p.is_featured,
       inStock: p.in_stock !== false,
       isNew,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useCart } from "@/lib/useCart";
@@ -19,6 +19,7 @@ type Product = {
   fullDesc: string;
   specs: { label: string; value: string }[];
   image?: string;
+  images?: string[];
   whatsapp: string;
   hasColors?: boolean;
   pieces?: ProductPiece[];
@@ -27,6 +28,12 @@ type Product = {
 export default function ProductDetailClient({ product }: { product: Product }) {
   const [adding, setAdding] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const gallery = useMemo(() => {
+    const raw = (product.images && product.images.length > 0 ? product.images : product.image ? [product.image] : []).filter(Boolean);
+    return Array.from(new Set(raw));
+  }, [product.images, product.image]);
+  const activeImage = gallery[Math.min(activeImageIndex, Math.max(gallery.length - 1, 0))] || product.image;
   const [selectedPiece, setSelectedPiece] = useState<ProductPiece | null>(
     product.pieces && product.pieces.length > 0 ? product.pieces[0] : null
   );
@@ -101,21 +108,22 @@ export default function ProductDetailClient({ product }: { product: Product }) {
 
       <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
         <div className="grid gap-12 lg:grid-cols-2">
-          {/* صورة المنتج */}
-          <div className="relative flex justify-center items-start">
+          {/* صورة المنتج + المعرض */}
+          <div className="relative flex flex-col items-center gap-3">
             <div
-              className="sticky top-24 overflow-hidden rounded-3xl border border-steel/20 bg-paper-2 w-full max-w-md aspect-square relative flex items-center justify-center shadow-md cursor-zoom-in group"
-              onClick={() => product.image && setLightboxOpen(true)}
+              className="overflow-hidden rounded-3xl border border-steel/20 bg-paper-2 w-full max-w-md aspect-square relative flex items-center justify-center shadow-md cursor-zoom-in group"
+              onClick={() => activeImage && setLightboxOpen(true)}
             >
-              {product.image ? (
+              {activeImage ? (
                 <>
                   <Image
-                    src={product.image}
+                    key={activeImage}
+                    src={activeImage}
                     alt={product.name}
                     fill
                     className="object-cover transition-transform duration-500 group-hover:scale-105"
                     sizes="(max-width: 640px) 100vw, 448px"
-                    unoptimized={shouldBypassNextImageOptimizer(product.image)}
+                    unoptimized={shouldBypassNextImageOptimizer(activeImage)}
                     priority
                   />
                   {/* zoom icon overlay */}
@@ -144,7 +152,69 @@ export default function ProductDetailClient({ product }: { product: Product }) {
                   جديد
                 </span>
               )}
+              {gallery.length > 1 && (
+                <>
+                  <span
+                    dir="ltr"
+                    className="absolute left-3 top-3 rounded-full bg-black/65 text-white px-2.5 py-0.5 text-[11px] font-mono font-bold z-10"
+                  >
+                    {activeImageIndex + 1} / {gallery.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveImageIndex((prev) => (prev - 1 + gallery.length) % gallery.length);
+                    }}
+                    aria-label="الصورة السابقة"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 hover:bg-white text-black shadow-md transition active:scale-95"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveImageIndex((prev) => (prev + 1) % gallery.length);
+                    }}
+                    aria-label="الصورة التالية"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 hover:bg-white text-black shadow-md transition active:scale-95"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="15 18 9 12 15 6" />
+                    </svg>
+                  </button>
+                </>
+              )}
             </div>
+
+            {gallery.length > 1 && (
+              <div className="flex w-full max-w-md items-center gap-2 overflow-x-auto pb-1">
+                {gallery.map((imgUrl, idx) => (
+                  <button
+                    key={`${imgUrl}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImageIndex(idx)}
+                    className={`relative h-16 w-16 flex-shrink-0 overflow-hidden rounded-2xl border-2 bg-white transition ${
+                      idx === activeImageIndex
+                        ? "border-[#E0457D] ring-2 ring-[#E0457D]/25"
+                        : "border-steel/20 opacity-70 hover:opacity-100"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={imgUrl}
+                      alt={`${product.name} ${idx + 1}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* تفاصيل المنتج */}
@@ -378,7 +448,9 @@ export default function ProductDetailClient({ product }: { product: Product }) {
       <ImageLightbox
         isOpen={lightboxOpen}
         onClose={() => setLightboxOpen(false)}
-        src={product.image || ""}
+        src={activeImage || ""}
+        images={gallery}
+        initialIndex={activeImageIndex}
         alt={product.name}
         title={product.name}
         price={product.price}

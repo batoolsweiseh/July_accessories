@@ -5,7 +5,7 @@ import { useCart } from "@/lib/useCart";
 import ImageLightbox from "@/components/ImageLightbox";
 import ProductQuickViewModal from "@/components/ProductQuickViewModal";
 import LazyImage from "@/components/LazyImage";
-import { parseProductPieces, ProductPiece } from "@/lib/productVariants";
+import { parseProductPieces, buildProductImagesList, ProductPiece } from "@/lib/productVariants";
 import { getProxiedImageUrl } from "@/lib/imageUrl";
 
 /* ── أنواع ── */
@@ -17,6 +17,7 @@ type Product = {
   inStock?: boolean;
   is_new?: boolean;
   image?: string;
+  images?: string[];
   isFeatured?: boolean;
   isNew?: boolean;
   isTrending?: boolean;
@@ -90,6 +91,16 @@ function ProductCard({ product }: { product: Product }) {
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
             rootMargin="120px 180px"
           />
+
+          {product.images && product.images.length > 1 && (
+            <span
+              dir="ltr"
+              className="absolute bottom-1 left-1 z-10 inline-flex items-center gap-0.5 rounded-full bg-black/65 text-white px-1.5 py-0.5 text-[8px] font-mono font-bold shadow pointer-events-none"
+            >
+              <i className="fa-regular fa-images text-[8px]" />
+              {product.images.length}
+            </span>
+          )}
 
           {/* مؤشر التكبير عند التحويم */}
           <div className="absolute inset-0 bg-black/15 opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
@@ -181,6 +192,7 @@ function ProductCard({ product }: { product: Product }) {
       isOpen={lightboxOpen}
       onClose={() => setLightboxOpen(false)}
       src={imgSrc}
+      images={product.images}
       alt={product.name}
       title={product.name}
       price={product.price}
@@ -195,6 +207,7 @@ function ProductCard({ product }: { product: Product }) {
         name: product.name,
         price: product.price,
         image: imgSrc,
+        images: product.images,
         category: product.category,
         inStock: product.inStock,
         isFeatured: product.isFeatured,
@@ -513,7 +526,7 @@ export default function ProductSlider() {
     if (!shouldLoad) return;
 
     // 1. قراءة الكاش المحلي عند الاقتراب من القسم لتفادي طلب الشبكة المتكرر
-    const CACHE_VERSION = "v4-sync";
+    const CACHE_VERSION = "v5-gallery";
     const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
     let hasFreshCache = false;
     try {
@@ -556,12 +569,14 @@ export default function ProductSlider() {
           const isTrending = !!p.is_trending || desc.includes("[tag:trending]");
           const hasColors = desc.includes("[tag:colors]");
           const pieces = parseProductPieces(desc);
+          const images = buildProductImagesList(p.image_url, desc).map(getProxiedImageUrl);
           return {
             id: p.id,
             name: p.name,
             price: String(p.price) + " ₪",
             category: p.category_slug,
-            image: getProxiedImageUrl(p.image_url),
+            image: images[0] || getProxiedImageUrl(p.image_url),
+            images,
             isFeatured: !!p.is_featured,
             inStock: p.in_stock ?? true,
             isNew,

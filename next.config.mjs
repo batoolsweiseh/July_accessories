@@ -2,6 +2,9 @@
 const nextConfig = {
   experimental: {
     serverComponentsExternalPackages: ["sharp"],
+    serverActions: {
+      bodySizeLimit: "10mb",
+    },
   },
   images: {
     minimumCacheTTL: 2592000,

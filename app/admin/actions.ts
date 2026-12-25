@@ -2,8 +2,123 @@
 
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { cleanDescriptionTags } from "@/lib/productVariants";
+import { cleanDescriptionTags, buildProductImagesList } from "@/lib/productVariants";
 import { compressServerImage } from "@/lib/serverCompressImage";
+
+function extractStoragePathFromUrl(imageUrl: string | null | undefined): string | null {
+  if (!imageUrl) return null;
+  const parts = imageUrl.split("/products/");
+  if (parts.length < 2) return null;
+  const rawPath = parts[1].split("?")[0].trim();
+  return rawPath || null;
+}
+
+async function removeStorageImagesByUrls(urls: (string | null | undefined)[]) {
+  const fileNames = Array.from(
+    new Set(
+      urls
+        .map((u) => extractStoragePathFromUrl(u))
+        .filter((name): name is string => !!name)
+    )
+  );
+  if (fileNames.length === 0) return;
+  const { error } = await supabaseAdmin.storage.from("products").remove(fileNames);
+  if (error) {
+    console.error("Failed to delete images from storage:", error.message);
+  }
+}
+
+type ImageManifestEntry =
+  | { type: "existing"; url: string }
+  | { type: "upload"; fileIndex: number };
+
+async function resolveProductImagesFromFormData(
+  formData: FormData,
+  fallbackExistingPrimaryUrl?: string | null
+): Promise<string[]> {
+  const manifestRaw = formData.get("imageManifestJson") as string | null;
+  const uploadedFiles = formData
+    .getAll("imageFiles")
+    .filter((entry): entry is File => entry instanceof File && entry.size > 0);
+
+  if (manifestRaw) {
+    try {
+      const parsed = JSON.parse(manifestRaw) as ImageManifestEntry[];
+      if (Array.isArray(parsed)) {
+        const resolved = await Promise.all(
+          parsed.map(async (item) => {
+            if (!item || typeof item !== "object") return null;
+            if (item.type === "existing" && typeof item.url === "string" && item.url.trim()) {
+              return item.url.trim();
+            }
+            if (item.type === "upload" && typeof item.fileIndex === "number") {
+              const targetFile = uploadedFiles[item.fileIndex];
+              if (targetFile && targetFile.size > 0) {
+                return await uploadProductImage(targetFile);
+              }
+            }
+            return null;
+          })
+        );
+        return Array.from(
+          new Set(resolved.filter((u): u is string => typeof u === "string" && u.length > 0))
+        );
+      }
+    } catch {
+      /* fallback below */
+    }
+  }
+
+  // Legacy single-image fallback
+  const singleFile = formData.get("imageFile") as File | null;
+  if (singleFile && singleFile.size > 0) {
+    return [await uploadProductImage(singleFile)];
+  }
+  if (fallbackExistingPrimaryUrl && fallbackExistingPrimaryUrl.trim()) {
+    return [fallbackExistingPrimaryUrl.trim()];
+  }
+  return [];
+}
+
+function buildFinalDescription(
+  description: string,
+  opts: {
+    isNew: boolean;
+    isTrending: boolean;
+    hasColors: boolean;
+    piecesJson: string | null;
+    extraImageUrls: string[];
+  }
+): string {
+  let validPiecesStr = "";
+  if (opts.piecesJson) {
+    try {
+      const parsed = JSON.parse(opts.piecesJson);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleanPieces = parsed
+          .filter((p: any) => p && typeof p.name === "string" && p.name.trim() && !isNaN(Number(p.price)))
+          .map((p: any) => ({
+            name: p.name.trim(),
+            price: Number(p.price),
+            hasColors: !!p.hasColors,
+          }));
+        if (cleanPieces.length > 0) {
+          validPiecesStr = ` [pieces:${JSON.stringify(cleanPieces)}]`;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  let finalDescription = cleanDescriptionTags(description);
+  if (opts.isNew) finalDescription += " [tag:new]";
+  if (opts.isTrending) finalDescription += " [tag:trending]";
+  if (opts.hasColors) finalDescription += " [tag:colors]";
+  if (validPiecesStr) finalDescription += validPiecesStr;
+  if (opts.extraImageUrls.length > 0) {
+    finalDescription += ` [images:${JSON.stringify(opts.extraImageUrls)}]`;
+  }
+  return finalDescription.trim();
+}
 
 /**
  * Compresses an uploaded product image and stores it in Supabase Storage with 1-year CDN caching.
@@ -103,42 +218,22 @@ export async function createProduct(formData: FormData) {
     const isNew = formData.get("isNew") === "true";
     const isTrending = formData.get("isTrending") === "true";
     const hasColors = formData.get("hasColors") === "true";
-    const file = formData.get("imageFile") as File | null;
+    const piecesJson = formData.get("piecesJson") as string | null;
 
-    let imageUrl = "";
-
-    if (file && file.size > 0) {
-      imageUrl = await uploadProductImage(file);
-    }
+    const finalImageUrls = await resolveProductImagesFromFormData(formData);
+    const primaryImageUrl = finalImageUrls[0] || "";
+    const extraImageUrls = finalImageUrls.slice(1);
 
     const isValidUUID = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const validSubcategoryId = subcategoryId && isValidUUID(subcategoryId) ? subcategoryId : null;
 
-    const piecesJson = formData.get("piecesJson") as string | null;
-    let validPiecesStr = "";
-    if (piecesJson) {
-      try {
-        const parsed = JSON.parse(piecesJson);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleanPieces = parsed
-            .filter((p: any) => p && typeof p.name === "string" && p.name.trim() && !isNaN(Number(p.price)))
-            .map((p: any) => ({
-              name: p.name.trim(),
-              price: Number(p.price),
-              hasColors: !!p.hasColors,
-            }));
-          if (cleanPieces.length > 0) {
-            validPiecesStr = ` [pieces:${JSON.stringify(cleanPieces)}]`;
-          }
-        }
-      } catch { /* ignore */ }
-    }
-
-    let finalDescription = cleanDescriptionTags(description);
-    if (isNew) finalDescription += " [tag:new]";
-    if (isTrending) finalDescription += " [tag:trending]";
-    if (hasColors) finalDescription += " [tag:colors]";
-    if (validPiecesStr) finalDescription += validPiecesStr;
+    const finalDescription = buildFinalDescription(description || "", {
+      isNew,
+      isTrending,
+      hasColors,
+      piecesJson,
+      extraImageUrls,
+    });
 
     const { error: insertError } = await supabaseAdmin.from("products").insert({
       name,
@@ -149,7 +244,7 @@ export async function createProduct(formData: FormData) {
       subcategory_id: validSubcategoryId,
       is_featured: isFeatured,
       in_stock: inStock,
-      image_url: imageUrl || null,
+      image_url: primaryImageUrl || null,
     });
 
     if (insertError) {
@@ -169,6 +264,18 @@ export async function createProduct(formData: FormData) {
 
 export async function deleteProduct(id: string, imageUrl: string | null) {
   try {
+    // Fetch existing row so all gallery images in description are also cleaned up from Storage
+    const { data: existingRow } = await supabaseAdmin
+      .from("products")
+      .select("image_url, description")
+      .eq("id", id)
+      .maybeSingle();
+
+    const urlsToRemove = buildProductImagesList(
+      existingRow?.image_url ?? imageUrl,
+      existingRow?.description
+    );
+
     // 1. Delete from database first
     const { error: dbError } = await supabaseAdmin
       .from("products")
@@ -179,20 +286,8 @@ export async function deleteProduct(id: string, imageUrl: string | null) {
       throw new Error("Failed to delete product from database: " + dbError.message);
     }
 
-    // 2. Delete image from Storage if applicable
-    if (imageUrl) {
-      const parts = imageUrl.split("/products/");
-      if (parts.length > 1) {
-        const fileName = parts[1];
-        const { error: storageError } = await supabaseAdmin.storage
-          .from("products")
-          .remove([fileName]);
-
-        if (storageError) {
-          console.error("Failed to delete image from storage:", storageError.message);
-        }
-      }
-    }
+    // 2. Delete all associated images from Storage
+    await removeStorageImagesByUrls(urlsToRemove);
 
     revalidatePath("/");
     revalidatePath("/category/[slug]", "page");
@@ -240,51 +335,41 @@ export async function updateProduct(id: string, formData: FormData) {
     const isTrending = formData.get("isTrending") === "true";
     const hasColors = formData.get("hasColors") === "true";
     const existingImageUrl = formData.get("existingImageUrl") as string | null;
-    const file = formData.get("imageFile") as File | null;
+    const piecesJson = formData.get("piecesJson") as string | null;
 
-    let imageUrl = existingImageUrl || "";
+    // Fetch existing images so any deleted images get cleaned up from Storage
+    const { data: prevRow } = await supabaseAdmin
+      .from("products")
+      .select("image_url, description")
+      .eq("id", id)
+      .maybeSingle();
 
-    if (file && file.size > 0) {
-      imageUrl = await uploadProductImage(file);
+    const previousUrls = buildProductImagesList(
+      prevRow?.image_url ?? existingImageUrl,
+      prevRow?.description
+    );
 
-      // Delete old image if it existed
-      if (existingImageUrl) {
-        const parts = existingImageUrl.split("/products/");
-        if (parts.length > 1) {
-          await supabaseAdmin.storage.from("products").remove([parts[1]]);
-        }
-      }
+    const finalImageUrls = await resolveProductImagesFromFormData(formData, existingImageUrl);
+    const primaryImageUrl = finalImageUrls[0] || "";
+    const extraImageUrls = finalImageUrls.slice(1);
+
+    const finalUrlSet = new Set(finalImageUrls);
+    const removedUrls = previousUrls.filter((u) => !finalUrlSet.has(u));
+    if (removedUrls.length > 0) {
+      await removeStorageImagesByUrls(removedUrls);
     }
 
     const isValidUUID = (id: string) =>
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const validSubcategoryId = subcategoryId && isValidUUID(subcategoryId) ? subcategoryId : null;
 
-    const piecesJson = formData.get("piecesJson") as string | null;
-    let validPiecesStr = "";
-    if (piecesJson) {
-      try {
-        const parsed = JSON.parse(piecesJson);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleanPieces = parsed
-            .filter((p: any) => p && typeof p.name === "string" && p.name.trim() && !isNaN(Number(p.price)))
-            .map((p: any) => ({
-              name: p.name.trim(),
-              price: Number(p.price),
-              hasColors: !!p.hasColors,
-            }));
-          if (cleanPieces.length > 0) {
-            validPiecesStr = ` [pieces:${JSON.stringify(cleanPieces)}]`;
-          }
-        }
-      } catch { /* ignore */ }
-    }
-
-    let finalDescription = cleanDescriptionTags(description);
-    if (isNew) finalDescription += " [tag:new]";
-    if (isTrending) finalDescription += " [tag:trending]";
-    if (hasColors) finalDescription += " [tag:colors]";
-    if (validPiecesStr) finalDescription += validPiecesStr;
+    const finalDescription = buildFinalDescription(description || "", {
+      isNew,
+      isTrending,
+      hasColors,
+      piecesJson,
+      extraImageUrls,
+    });
 
     const { error: updateError } = await supabaseAdmin
       .from("products")
@@ -296,7 +381,7 @@ export async function updateProduct(id: string, formData: FormData) {
         subcategory_id: validSubcategoryId,
         is_featured: isFeatured,
         in_stock: inStock,
-        image_url: imageUrl || null,
+        image_url: primaryImageUrl || null,
       })
       .eq("id", id);
 
